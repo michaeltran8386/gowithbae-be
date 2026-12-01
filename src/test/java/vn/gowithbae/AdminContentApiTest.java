@@ -117,6 +117,67 @@ class AdminContentApiTest {
                 .andExpect(jsonPath("$.errors[0].field").value("homeBanner.text"));
     }
 
+    // ───────────── Khu vực "Đang hot" ─────────────
+
+    private UUID place(String code, String status) {
+        jdbc.sql("INSERT INTO area(code, name) VALUES ('Q1', 'Quận 1') ON CONFLICT DO NOTHING").update();
+        return jdbc.sql("""
+                INSERT INTO place(code, name, category_id, area_id, address, lat, lng, status)
+                SELECT :code, :code, (SELECT id FROM taxonomy WHERE code = 'CAFE'), (SELECT id FROM area WHERE code = 'Q1'),
+                       'addr', 10.7, 106.7, :status RETURNING id
+                """).param("code", code).param("status", status).query(UUID.class).single();
+    }
+
+    private static String withHot(String base, String hot) {
+        return base.substring(0, base.lastIndexOf('}')) + ",\"homeHot\":" + hot + "}";
+    }
+
+    @Test
+    void homeHotKeepsAdminOrderAndHidesUnpublishedPlaces() throws Exception {
+        UUID a = place("HOT-A", "PUBLISHED");
+        UUID b = place("HOT-B", "PUBLISHED");
+        String hot = "{\"title\":\"Đang hot\",\"tagline\":\"Noel ấm áp\",\"placeIds\":[\"%s\",\"%s\"]}".formatted(b, a);
+
+        mvc.perform(put("/api/v1/admin/site-content").header("Authorization", adminToken).contentType(MediaType.APPLICATION_JSON)
+                        .content(withHot(siteJson("T", false, "", null), hot)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.homeHot.tagline").value("Noel ấm áp"));
+
+        mvc.perform(get("/api/v1/site-content"))
+                .andExpect(jsonPath("$.homeHot.title").value("Đang hot"))
+                .andExpect(jsonPath("$.homeHot.places.length()").value(2))
+                .andExpect(jsonPath("$.homeHot.places[0].id").value(b.toString()))
+                .andExpect(jsonPath("$.homeHot.places[1].id").value(a.toString()));
+
+        // Nơi bị ẩn sau khi chọn: vẫn giữ trong placeIds nhưng không hiện ở trang chủ.
+        jdbc.sql("UPDATE place SET status = 'HIDDEN' WHERE id = :id").param("id", b).update();
+        mvc.perform(get("/api/v1/site-content"))
+                .andExpect(jsonPath("$.homeHot.placeIds.length()").value(2))
+                .andExpect(jsonPath("$.homeHot.places.length()").value(1))
+                .andExpect(jsonPath("$.homeHot.places[0].id").value(a.toString()));
+
+        // Client cũ không gửi homeHot: giữ nguyên cấu hình.
+        mvc.perform(put("/api/v1/admin/site-content").header("Authorization", adminToken).contentType(MediaType.APPLICATION_JSON)
+                .content(siteJson("T2", false, "", null))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.homeHot.tagline").value("Noel ấm áp"));
+    }
+
+    @Test
+    void homeHotValidatesPlaces() throws Exception {
+        UUID a = place("HOT-A", "PUBLISHED");
+        UUID draft = place("HOT-D", "DRAFT");
+        String base = siteJson("T", false, "", null);
+        mvc.perform(put("/api/v1/admin/site-content").header("Authorization", adminToken).contentType(MediaType.APPLICATION_JSON)
+                        .content(withHot(base, "{\"title\":\"Hot\",\"tagline\":\"\",\"placeIds\":[\"%s\",\"%s\"]}".formatted(a, a))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("homeHot.placeIds"));
+        mvc.perform(put("/api/v1/admin/site-content").header("Authorization", adminToken).contentType(MediaType.APPLICATION_JSON)
+                        .content(withHot(base, "{\"title\":\"Hot\",\"tagline\":\"\",\"placeIds\":[\"%s\"]}".formatted(draft))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("homeHot.placeIds"));
+        mvc.perform(put("/api/v1/admin/site-content").header("Authorization", adminToken).contentType(MediaType.APPLICATION_JSON)
+                        .content(withHot(base, "{\"title\":\"  \",\"tagline\":\"\",\"placeIds\":[]}")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("homeHot.title"));
+    }
+
     // ───────────── Ảnh công khai ─────────────
 
     private UUID file(String purpose, boolean writeBytes) throws Exception {

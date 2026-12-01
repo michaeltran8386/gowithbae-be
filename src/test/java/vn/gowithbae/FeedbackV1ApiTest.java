@@ -179,7 +179,7 @@ class FeedbackV1ApiTest {
     // ───────────── Danh sách "Đã lưu" ─────────────
 
     @Test
-    void defaultSavedListIsCreatedOnceAndLocked() throws Exception {
+    void defaultSavedListIsCreatedOnceRenamableButNotDeletable() throws Exception {
         JsonNode lists = body(mvc.perform(get("/api/v1/saved-lists").header("Authorization", ownerToken)).andExpect(status().isOk()));
         assertThat(lists.get(0).get("isDefault").asBoolean()).isTrue();
         assertThat(lists.get(0).get("name").asText()).isEqualTo("Đã lưu");
@@ -188,9 +188,9 @@ class FeedbackV1ApiTest {
 
         mvc.perform(patch("/api/v1/saved-lists/{id}", defaultId).header("Authorization", ownerToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Khác\"}"))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DEFAULT_LIST_LOCKED"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Khác")).andExpect(jsonPath("$.isDefault").value(true));
         mvc.perform(delete("/api/v1/saved-lists/{id}", defaultId).header("Authorization", ownerToken))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DEFAULT_LIST_LOCKED"));
     }
 
     // ───────────── Phiên cùng chọn theo danh sách, nhiều người ─────────────
