@@ -114,8 +114,8 @@ public class SavedListsDelegate implements SavedListsApiDelegate {
 
     @Override
     public ResponseEntity<SavedListSummary> renameSavedList(UUID id, SavedListWrite body) {
+        // Danh sách mặc định ("Đã lưu") cũng được đổi tên theo yêu cầu khách 2026-12; chỉ cấm xóa.
         var result = owned(id);
-        rejectDefault(result, "đổi tên");
         String name = name(body);
         jdbc.sql("UPDATE saved_list SET name = :name, updated_at = now() WHERE id = :id")
                 .param("name", name).param("id", id).update();

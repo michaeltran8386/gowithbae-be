@@ -2737,6 +2737,24 @@ components:
           required: [text]
           properties:
             text: { type: string, maxLength: 300 }
+        homeHot:
+          type: object
+          description: >-
+            Khu vực "Đang hot" ở trang chủ. Thiếu hoặc placeIds rỗng → web tự lấy 4 nơi nổi bật như trước.
+          required: [title, tagline, placeIds]
+          properties:
+            title: { type: string, maxLength: 40, description: 'Tiêu đề chính, vd. "Đang hot"' }
+            tagline: { type: string, maxLength: 60, description: 'Cụm từ phụ theo mùa, vd. "Noel ấm áp"; rỗng = không hiện' }
+            placeIds:
+              type: array
+              maxItems: 4
+              description: Tối đa 4 địa điểm đang hiển thị, theo đúng thứ tự admin chọn
+              items: { type: string, format: uuid }
+            places:
+              type: array
+              readOnly: true
+              description: Chỉ có trong phản hồi; thẻ của các nơi trong placeIds còn hiển thị, giữ nguyên thứ tự
+              items: { $ref: '#/components/schemas/PlaceCard' }
     AdminSiteContent:
       allOf:
         - $ref: '#/components/schemas/SiteContent'
