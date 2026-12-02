@@ -2,6 +2,7 @@ package vn.gowithbae.report;
 
 import java.util.UUID;
 
+import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
@@ -40,5 +41,10 @@ public class AdminPlaceReportsDelegate implements AdminPlaceReportsApiDelegate {
             UUID reportId,
             AdminTransitionPlaceReportRequest adminTransitionPlaceReportRequest) {
         return ResponseEntity.ok(placeReportService.adminTransitionReport(reportId, adminTransitionPlaceReportRequest));
+    }
+
+    @Override
+    public ResponseEntity<Resource> adminGetPlaceReportFile(UUID reportId, UUID fileId) {
+        return placeReportService.openAdminReportFile(reportId, fileId);
     }
 }

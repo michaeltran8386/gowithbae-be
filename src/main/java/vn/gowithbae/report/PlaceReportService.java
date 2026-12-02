@@ -1,5 +1,6 @@
 package vn.gowithbae.report;
 
+import java.net.URI;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
@@ -9,7 +10,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
@@ -260,6 +263,28 @@ public class PlaceReportService {
         return toDto(withName(updated), attachment);
     }
 
+    /** Quản trị viên tải ảnh đính kèm của một báo sai địa điểm (FR-28). */
+    public ResponseEntity<Resource> openAdminReportFile(UUID reportId, UUID fileId) {
+        Boolean exists = jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM place_report pr
+                    JOIN stored_file sf ON sf.id = pr.file_id
+                    WHERE pr.id = :reportId
+                      AND pr.file_id = :fileId
+                      AND sf.purpose = 'PLACE_REPORT'
+                )
+                """)
+                .param("reportId", reportId)
+                .param("fileId", fileId)
+                .query(Boolean.class)
+                .single();
+        if (!Boolean.TRUE.equals(exists)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tệp đính kèm");
+        }
+        return storedFileLookup.openPrivateImage(fileId);
+    }
+
     private void validateTransition(PlaceReportStatus current, PlaceReportStatus target) {
         boolean allowed = switch (current) {
             case NEW -> target == PlaceReportStatus.NEW
@@ -296,6 +321,9 @@ public class PlaceReportService {
     }
 
     private PlaceReport toDto(ReportRow row, @Nullable StoredFile attachment) {
+        StoredFile resolvedAttachment = attachment == null ? null
+                : new StoredFile(attachment.getId(), attachment.getContentType(), attachment.getSizeBytes())
+                        .url(URI.create("/api/v1/admin/place-reports/" + row.id() + "/files/" + attachment.getId()));
         return new PlaceReport(
                 row.id(),
                 row.placeId(),
@@ -304,7 +332,7 @@ public class PlaceReportService {
                 PlaceReportStatus.fromValue(row.status()),
                 row.createdAt())
                 .description(row.description())
-                .attachment(attachment)
+                .attachment(resolvedAttachment)
                 .senderUserId(row.senderUserId())
                 .assigneeId(row.assigneeId())
                 .resolutionNote(row.resolutionNote())

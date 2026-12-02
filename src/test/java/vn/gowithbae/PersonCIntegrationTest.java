@@ -3,24 +3,35 @@ package vn.gowithbae;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
+import javax.imageio.ImageIO;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -37,9 +48,17 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 @SpringBootTest(properties = {
         "app.jwt.secret=test-secret-test-secret-test-secret-123",
+        "app.files.storage=local",
         "DB_URL=", "DB_USERNAME=", "DB_PASSWORD="
 })
 class PersonCIntegrationTest {
+
+    @TempDir static Path uploadRoot;
+
+    @DynamicPropertySource
+    static void uploadProps(DynamicPropertyRegistry registry) {
+        registry.add("app.files.root", () -> uploadRoot.toString());
+    }
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
@@ -379,5 +398,137 @@ class PersonCIntegrationTest {
 
         assertThat(jdbc.sql("SELECT COUNT(*) FROM audit_log WHERE object_id = :oid")
                 .param("oid", ticketId.toString()).query(Long.class).single()).isEqualTo(1L);
+    }
+
+    @Test
+    void supportAndPlaceReportAttachmentsAreDownloadableWithProperAccessControl() throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        assertThat(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", baos)).isTrue();
+        byte[] png = baos.toByteArray();
+
+        String ownerFileJson = mvc.perform(multipart("/api/v1/uploads")
+                        .file(new MockMultipartFile("file", "issue.png", "image/png", png))
+                        .param("purpose", "SUPPORT")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        UUID ownerFileId = UUID.fromString(objectMapper.readTree(ownerFileJson).get("id").asText());
+
+        String ticketJson = mvc.perform(post("/api/v1/support-tickets")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"category":"OTHER","subject":"Lỗi kèm ảnh","body":"Ảnh màn hình đính kèm","fileIds":["%s"]}
+                                """.formatted(ownerFileId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.messages[0].attachments[0].id").value(ownerFileId.toString()))
+                .andReturn().getResponse().getContentAsString();
+        JsonNode createdTicket = objectMapper.readTree(ticketJson);
+        UUID ticketId = UUID.fromString(createdTicket.get("id").asText());
+        String myFileUrl = createdTicket.get("messages").get(0).get("attachments").get(0).get("url").asText();
+        assertThat(myFileUrl).isEqualTo("/api/v1/support-tickets/" + ticketId + "/files/" + ownerFileId);
+
+        String adminTicketJson = mvc.perform(get("/api/v1/admin/support-tickets/{tid}", ticketId)
+                        .header("Authorization", "Bearer " + supportToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages[0].attachments[0].url")
+                        .value("/api/v1/admin/support-tickets/" + ticketId + "/files/" + ownerFileId))
+                .andReturn().getResponse().getContentAsString();
+        String adminFileUrl = objectMapper.readTree(adminTicketJson)
+                .get("messages").get(0).get("attachments").get(0).get("url").asText();
+
+        mvc.perform(get(myFileUrl).header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(content().bytes(png));
+
+        mvc.perform(get(adminFileUrl).header("Authorization", "Bearer " + supportToken))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(content().bytes(png));
+
+        // Người dùng khác không được phép tải ảnh đính kèm của ticket người khác -> 404.
+        mvc.perform(get(myFileUrl).header("Authorization", "Bearer " + reviewerToken))
+                .andExpect(status().isNotFound());
+
+        // Nhân sự đính kèm ảnh trong ghi chú INTERNAL và phản hồi PUBLIC:
+        String staffInternalFileJson = mvc.perform(multipart("/api/v1/uploads")
+                        .file(new MockMultipartFile("file", "internal.png", "image/png", png))
+                        .param("purpose", "SUPPORT")
+                        .header("Authorization", "Bearer " + supportToken))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        UUID internalFileId = UUID.fromString(objectMapper.readTree(staffInternalFileJson).get("id").asText());
+
+        mvc.perform(post("/api/v1/admin/support-tickets/{tid}/messages", ticketId)
+                        .header("Authorization", "Bearer " + supportToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"body":"Ghi chú nội bộ có ảnh","visibility":"INTERNAL","fileIds":["%s"]}
+                                """.formatted(internalFileId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.attachments[0].url")
+                        .value("/api/v1/admin/support-tickets/" + ticketId + "/files/" + internalFileId));
+
+        mvc.perform(get("/api/v1/admin/support-tickets/{tid}/files/{fid}", ticketId, internalFileId)
+                        .header("Authorization", "Bearer " + supportToken))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(png));
+
+        // Thành viên không được tải ảnh thuộc tin nhắn INTERNAL -> 404.
+        mvc.perform(get("/api/v1/support-tickets/{tid}/files/{fid}", ticketId, internalFileId)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isNotFound());
+
+        String staffPublicFileJson = mvc.perform(multipart("/api/v1/uploads")
+                        .file(new MockMultipartFile("file", "reply.png", "image/png", png))
+                        .param("purpose", "SUPPORT")
+                        .header("Authorization", "Bearer " + supportToken))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        UUID publicReplyFileId = UUID.fromString(objectMapper.readTree(staffPublicFileJson).get("id").asText());
+
+        mvc.perform(post("/api/v1/admin/support-tickets/{tid}/messages", ticketId)
+                        .header("Authorization", "Bearer " + supportToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"body":"Ảnh hướng dẫn gửi bạn","visibility":"PUBLIC","fileIds":["%s"]}
+                                """.formatted(publicReplyFileId)))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get("/api/v1/support-tickets/{tid}/files/{fid}", ticketId, publicReplyFileId)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(png));
+
+        // Báo sai địa điểm kèm ảnh: reviewer thấy attachment.url và tải được ảnh.
+        String reportFileJson = mvc.perform(multipart("/api/v1/uploads")
+                        .file(new MockMultipartFile("file", "report.png", "image/png", png))
+                        .param("purpose", "PLACE_REPORT")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        UUID reportFileId = UUID.fromString(objectMapper.readTree(reportFileJson).get("id").asText());
+
+        String receiptJson = mvc.perform(post("/api/v1/places/{pid}/reports", openPlaceId)
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"reason":"WRONG_HOURS","description":"Đính kèm ảnh bảng giờ","fileId":"%s"}
+                                """.formatted(reportFileId)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        UUID reportId = UUID.fromString(objectMapper.readTree(receiptJson).get("id").asText());
+
+        mvc.perform(get("/api/v1/admin/place-reports/{rid}", reportId)
+                        .header("Authorization", "Bearer " + reviewerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.attachment.url")
+                        .value("/api/v1/admin/place-reports/" + reportId + "/files/" + reportFileId));
+
+        mvc.perform(get("/api/v1/admin/place-reports/{rid}/files/{fid}", reportId, reportFileId)
+                        .header("Authorization", "Bearer " + reviewerToken))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(png));
     }
 }

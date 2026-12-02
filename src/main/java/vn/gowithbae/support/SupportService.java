@@ -1,5 +1,6 @@
 package vn.gowithbae.support;
 
+import java.net.URI;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -13,7 +14,9 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
@@ -113,7 +116,7 @@ public class SupportService {
                 .single();
 
         SupportMessage firstMessage = insertMessage(ticket.id(), user.userId(), user.displayName(), false,
-                MessageVisibility.PUBLIC, body, fileIds);
+                MessageVisibility.PUBLIC, body, fileIds, false);
         return toTicketDetail(ticket, List.of(firstMessage));
     }
 
@@ -166,7 +169,7 @@ public class SupportService {
         storedFileLookup.validateSupportFiles(user.userId(), fileIds);
 
         SupportMessage message = insertMessage(ticket.id(), user.userId(), user.displayName(), false,
-                MessageVisibility.PUBLIC, body, fileIds);
+                MessageVisibility.PUBLIC, body, fileIds, false);
 
         jdbc.sql("""
                 UPDATE support_ticket
@@ -178,6 +181,34 @@ public class SupportService {
                 .update();
 
         return message;
+    }
+
+    /** Thành viên tải ảnh đính kèm trong tin nhắn PUBLIC của ticket thuộc quyền sở hữu (FR-20, FR-22). */
+    public ResponseEntity<Resource> openMyTicketFile(UUID ticketId, UUID fileId) {
+        UserPrincipal user = actorResolver.requireActiveUser();
+        Boolean allowed = jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM support_message_file smf
+                    JOIN support_message sm ON sm.id = smf.message_id
+                    JOIN support_ticket st ON st.id = sm.ticket_id
+                    JOIN stored_file sf ON sf.id = smf.file_id
+                    WHERE st.id = :ticketId
+                      AND st.owner_id = :ownerId
+                      AND sm.visibility = 'PUBLIC'
+                      AND smf.file_id = :fileId
+                      AND sf.purpose = 'SUPPORT'
+                )
+                """)
+                .param("ticketId", ticketId)
+                .param("ownerId", user.userId())
+                .param("fileId", fileId)
+                .query(Boolean.class)
+                .single();
+        if (!Boolean.TRUE.equals(allowed)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tệp đính kèm");
+        }
+        return storedFileLookup.openPrivateImage(fileId);
     }
 
     public SupportTicketPage adminListTickets(
@@ -247,7 +278,7 @@ public class SupportService {
 
         boolean isPublic = req.getVisibility() == MessageVisibility.PUBLIC;
         SupportMessage message = insertMessage(ticket.id(), admin.userId(), admin.displayName(), true,
-                req.getVisibility(), body, fileIds);
+                req.getVisibility(), body, fileIds, true);
 
         jdbc.sql("""
                 UPDATE support_ticket
@@ -270,6 +301,29 @@ public class SupportService {
         }
 
         return message;
+    }
+
+    /** Nhân sự hỗ trợ tải ảnh đính kèm thuộc hội thoại của ticket (gồm cả ảnh khách gửi và ghi chú nội bộ). */
+    public ResponseEntity<Resource> openAdminTicketFile(UUID ticketId, UUID fileId) {
+        Boolean exists = jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM support_message_file smf
+                    JOIN support_message sm ON sm.id = smf.message_id
+                    JOIN stored_file sf ON sf.id = smf.file_id
+                    WHERE sm.ticket_id = :ticketId
+                      AND smf.file_id = :fileId
+                      AND sf.purpose = 'SUPPORT'
+                )
+                """)
+                .param("ticketId", ticketId)
+                .param("fileId", fileId)
+                .query(Boolean.class)
+                .single();
+        if (!Boolean.TRUE.equals(exists)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tệp đính kèm");
+        }
+        return storedFileLookup.openPrivateImage(fileId);
     }
 
     @Transactional
@@ -359,7 +413,8 @@ public class SupportService {
             boolean fromStaff,
             MessageVisibility visibility,
             String body,
-            List<UUID> fileIds) {
+            List<UUID> fileIds,
+            boolean forAdmin) {
 
         MessageInsertRow inserted = jdbc.sql("""
                 INSERT INTO support_message(ticket_id, author_id, visibility, body)
@@ -383,7 +438,8 @@ public class SupportService {
                         .param("fid", fid)
                         .update();
             }
-            Map<UUID, StoredFile> fileMap = storedFileLookup.getMetadata(fileIds);
+            Map<UUID, StoredFile> fileMap = storedFileLookup.getMetadata(
+                    fileIds, fid -> ticketFileUrl(ticketId, fid, forAdmin));
             attachments = fileIds.stream().map(fileMap::get).filter(java.util.Objects::nonNull).toList();
         }
 
@@ -429,7 +485,8 @@ public class SupportService {
                 .list();
 
         Set<UUID> allFileIds = links.stream().map(MessageFileLink::fileId).collect(java.util.stream.Collectors.toSet());
-        Map<UUID, StoredFile> filesById = storedFileLookup.getMetadata(allFileIds);
+        Map<UUID, StoredFile> filesById = storedFileLookup.getMetadata(
+                allFileIds, fid -> ticketFileUrl(ticketId, fid, includeInternal));
 
         Map<UUID, List<StoredFile>> attachmentsByMessage = new LinkedHashMap<>();
         for (MessageFileLink link : links) {
@@ -449,6 +506,11 @@ public class SupportService {
                         .fromStaff(!ownerId.equals(r.authorId()))
                         .attachments(attachmentsByMessage.getOrDefault(r.id(), Collections.emptyList())))
                 .toList();
+    }
+
+    private static URI ticketFileUrl(UUID ticketId, UUID fileId, boolean forAdmin) {
+        return URI.create((forAdmin ? "/api/v1/admin/support-tickets/" : "/api/v1/support-tickets/")
+                + ticketId + "/files/" + fileId);
     }
 
     private Optional<TicketRow> findTicketById(UUID ticketId) {

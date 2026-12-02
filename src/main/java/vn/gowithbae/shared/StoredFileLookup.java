@@ -1,5 +1,6 @@
 package vn.gowithbae.shared;
 
+import java.net.URI;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -7,8 +8,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
@@ -63,6 +70,10 @@ public class StoredFileLookup {
     }
 
     public Map<UUID, StoredFile> getMetadata(Collection<UUID> fileIds) {
+        return getMetadata(fileIds, null);
+    }
+
+    public Map<UUID, StoredFile> getMetadata(Collection<UUID> fileIds, @Nullable Function<UUID, URI> urlForFile) {
         if (fileIds == null || fileIds.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -73,11 +84,11 @@ public class StoredFileLookup {
                 WHERE id IN (:ids)
                 """)
                 .param("ids", distinctIds)
-                .query((rs, rowNum) -> new StoredFile(
-                        rs.getObject("id", UUID.class),
-                        rs.getString("content_type"),
-                        rs.getLong("size_bytes"))
-                        .url(null))
+                .query((rs, rowNum) -> {
+                    UUID id = rs.getObject("id", UUID.class);
+                    return new StoredFile(id, rs.getString("content_type"), rs.getLong("size_bytes"))
+                            .url(urlForFile == null ? null : urlForFile.apply(id));
+                })
                 .list();
 
         Map<UUID, StoredFile> map = new LinkedHashMap<>();
@@ -85,6 +96,16 @@ public class StoredFileLookup {
             map.put(file.getId(), file);
         }
         return map;
+    }
+
+    /** Trả phản hồi ảnh riêng tư đã kiểm tra quyền ở caller, chặn cache công khai và sniff MIME. */
+    public ResponseEntity<Resource> openPrivateImage(UUID fileId) {
+        FileService.FileContent content = fileService.openStored(fileId);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(content.contentType()))
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(new InputStreamResource(content.stream()));
     }
 
     private @Nullable OptionalOwnerRow findPlaceReportRow(UUID fileId) {

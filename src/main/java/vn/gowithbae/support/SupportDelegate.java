@@ -3,6 +3,7 @@ package vn.gowithbae.support;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -42,5 +43,10 @@ public class SupportDelegate implements SupportApiDelegate {
     @Override
     public ResponseEntity<SupportMessage> replyMyTicket(UUID ticketId, MessageCreate messageCreate) {
         return ResponseEntity.status(HttpStatus.CREATED).body(supportService.replyMyTicket(ticketId, messageCreate));
+    }
+
+    @Override
+    public ResponseEntity<Resource> getMyTicketFile(UUID ticketId, UUID fileId) {
+        return supportService.openMyTicketFile(ticketId, fileId);
     }
 }

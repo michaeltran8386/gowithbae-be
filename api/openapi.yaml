@@ -1158,6 +1158,24 @@ paths:
               schema: { $ref: '#/components/schemas/SupportMessage' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /support-tickets/{ticketId}/files/{fileId}:
+    get:
+      tags: [Support]
+      operationId: getMyTicketFile
+      summary: Tải ảnh đính kèm trong tin nhắn PUBLIC của yêu cầu thuộc người dùng (FR-20, FR-22)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '200':
+          description: Nội dung ảnh
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ───────────────────────── Notifications ─────────────────────────
   /notifications:
@@ -1922,6 +1940,24 @@ paths:
               schema: { $ref: '#/components/schemas/PlaceReport' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /admin/place-reports/{reportId}/files/{fileId}:
+    get:
+      tags: [AdminPlaceReports]
+      operationId: adminGetPlaceReportFile
+      summary: Tải ảnh đính kèm của báo sai địa điểm (FR-28)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '200':
+          description: Nội dung ảnh
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ───────────────────────── Admin: support ─────────────────────────
   /admin/support-tickets:
@@ -2007,6 +2043,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SupportTicketDetail' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /admin/support-tickets/{ticketId}/files/{fileId}:
+    get:
+      tags: [AdminSupport]
+      operationId: adminGetTicketFile
+      summary: Tải ảnh đính kèm trong hội thoại yêu cầu hỗ trợ (FR-29)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '200':
+          description: Nội dung ảnh
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ───────────────────────── Admin: CSV import ─────────────────────────
   /admin/imports/template.csv:
@@ -2231,6 +2285,11 @@ components:
       schema: { type: string, format: uuid }
     BatchId:
       name: batchId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    FileId:
+      name: fileId
       in: path
       required: true
       schema: { type: string, format: uuid }

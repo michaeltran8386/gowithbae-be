@@ -2,6 +2,7 @@ package vn.gowithbae.support;
 
 import java.util.UUID;
 
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -51,5 +52,10 @@ public class AdminSupportDelegate implements AdminSupportApiDelegate {
             UUID ticketId,
             AdminTransitionTicketRequest adminTransitionTicketRequest) {
         return ResponseEntity.ok(supportService.adminTransitionTicket(ticketId, adminTransitionTicketRequest));
+    }
+
+    @Override
+    public ResponseEntity<Resource> adminGetTicketFile(UUID ticketId, UUID fileId) {
+        return supportService.openAdminTicketFile(ticketId, fileId);
     }
 }

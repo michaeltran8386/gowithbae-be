@@ -156,6 +156,15 @@ class PersonCSecurityAndValidationTest {
                         .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_EDITOR"))))
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"));
+
+        mvc.perform(get("/api/v1/support-tickets/{tid}/files/{fid}", UUID.randomUUID(), UUID.randomUUID()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/admin/support-tickets/{tid}/files/{fid}", UUID.randomUUID(), UUID.randomUUID())
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_REVIEWER"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/place-reports/{rid}/files/{fid}", UUID.randomUUID(), UUID.randomUUID())
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_SUPPORT"))))
+                .andExpect(status().isForbidden());
     }
 
     @Test

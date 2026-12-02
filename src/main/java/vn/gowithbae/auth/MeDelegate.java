@@ -85,7 +85,7 @@ public class MeDelegate implements MeApiDelegate {
         }
         jdbc.sql("UPDATE app_user SET status='DELETION_REQUESTED',deletion_requested_at=now(),updated_at=now() WHERE id=:id").param("id",id).update();
         jdbc.sql("UPDATE access_session SET revoked_at=now() WHERE user_id=:id AND revoked_at IS NULL").param("id",id).update();
-        jdbc.sql("UPDATE login_challenge SET used_at=now() WHERE used_at IS NULL AND (user_id=:id OR email=:email)")
+        jdbc.sql("UPDATE login_challenge SET used_at=now() WHERE used_at IS NULL AND (user_id=:id OR lower(email)=lower(:email))")
                 .param("id",id).param("email",account.getEmail()).update();
         lifecycle.orderedStream().forEach(participant->participant.revokeAccess(id));
         return ResponseEntity.accepted().build(); // Nhận yêu cầu; không xóa phá dữ liệu/lịch sử trước chính sách retention.

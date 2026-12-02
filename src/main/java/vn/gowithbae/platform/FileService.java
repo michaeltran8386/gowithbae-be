@@ -11,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class FileService {
     public record FileMetadata(UUID id, UUID ownerUserId, String purpose, String contentType, long sizeBytes) {}
+    public record FileContent(String contentType, java.io.InputStream stream) {}
 
     private final JdbcClient jdbc;
     private vn.gowithbae.upload.FileStorage storage;
@@ -32,6 +33,26 @@ public class FileService {
                 .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tệp"));
         try {
             return storage.open(key);
+        } catch (java.io.IOException ex) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tệp");
+        }
+    }
+
+    /**
+     * Mở luồng đọc tệp riêng tư sau khi caller đã xác thực quyền truy cập theo ngữ cảnh (hỗ trợ, báo sai...).
+     */
+    public FileContent openStored(UUID fileId) {
+        if (fileId == null || storage == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tệp");
+        }
+        record StorageRow(String storageKey, String contentType) {}
+        StorageRow row = jdbc.sql("SELECT storage_key, content_type FROM stored_file WHERE id = :id")
+                .param("id", fileId)
+                .query((rs, n) -> new StorageRow(rs.getString("storage_key"), rs.getString("content_type")))
+                .optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tệp"));
+        try {
+            return new FileContent(row.contentType(), storage.open(row.storageKey()));
         } catch (java.io.IOException ex) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tệp");
         }
